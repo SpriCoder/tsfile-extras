@@ -74,7 +74,7 @@ async function verify() {
         assert.ok((await reader.statistics()).length);
         assert.ok((await reader.structure()).pages.length);
       } finally {
-        reader.dispose();
+        await reader.dispose();
       }
     }
     const hash = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');

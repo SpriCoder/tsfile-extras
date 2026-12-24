@@ -53,8 +53,8 @@ parentPort.on('message', (request) => {
   controller?.abort();
   if (request.type === 'cancel') return;
   if (request.type === 'close') {
-    queue.finally(() => {
-      reader.dispose();
+    queue.finally(async () => {
+      await reader.dispose();
       parentPort.close();
     });
     return;

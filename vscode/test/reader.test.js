@@ -38,10 +38,13 @@ function reader(t, file) {
   t.after(() => r.dispose());
   return r;
 }
-function temp(t) {
+function temporaryReader(t, name) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tsfile editor '));
+  // Node runs after hooks in registration order. Windows keeps the
+  // input locked until the native reader process has exited.
+  const r = reader(t, path.join(d, name));
   t.after(() => fs.rmSync(d, { force: true, recursive: true, maxRetries: 5 }));
-  return d;
+  return r;
 }
 function generate(file, lines) {
   execFileSync(
@@ -157,9 +160,9 @@ test('schema, stats, group, chunk and page details for both models', async (t) =
 });
 
 test('full identity separates curves, preserves null gaps and computes windows', async (t) => {
-  const file = path.join(temp(t), 'pumps test.tsfile');
+  const r = temporaryReader(t, 'pumps test.tsfile');
+  const file = r.file;
   generate(file, ['0,A,01,2,1,a', '1,A,01,4,2,b', '2,A,01,\\N,3,c', '0,B,01,10,10,x', '1,B,01,20,20,y']);
-  const r = reader(t, file);
   await r.open();
   const q = { objects: ['pumps'], fields: ['temp'], window: '2' };
   const d = await r.query(q);
@@ -189,8 +192,9 @@ test('full identity separates curves, preserves null gaps and computes windows',
 });
 
 test('exact 64-bit data, nanosecond times, filtered CSV and JSON beyond first page', async (t) => {
-  const dir = temp(t),
-    file = path.join(dir, 'ns.tsfile'),
+  const r = temporaryReader(t, 'ns.tsfile');
+  const file = r.file,
+    dir = path.dirname(file),
     base = 1700000000000000000n;
   generate(
     file,
@@ -198,7 +202,6 @@ test('exact 64-bit data, nanosecond times, filtered CSV and JSON beyond first pa
       [base + BigInt(i), 'A', '01', i, base + BigInt(i), '"a,""b"'].join(',')
     )
   );
-  const r = reader(t, file);
   await r.open();
   const q = {
     objects: ['pumps'],
@@ -232,13 +235,12 @@ test('exact 64-bit data, nanosecond times, filtered CSV and JSON beyond first pa
 });
 
 test('large preview, complete scan, LTTB, statistics and cancellation', async (t) => {
-  const dir = temp(t),
-    file = path.join(dir, 'many.tsfile');
+  const r = temporaryReader(t, 'many.tsfile');
+  const file = r.file;
   generate(
     file,
     Array.from({ length: 24000 }, (_, i) => [i, 'A', '01', i === 12345 ? 100 : i % 7, i, 'v'].join(','))
   );
-  const r = reader(t, file);
   await r.open();
   const q = { objects: ['pumps'], fields: ['temp'], points: 100 };
   const initial = await r.query(q);
@@ -267,10 +269,10 @@ test('large preview, complete scan, LTTB, statistics and cancellation', async (t
 });
 
 test('malformed file and a missing executable give errors', async (t) => {
-  const dir = temp(t),
-    file = path.join(dir, 'bad.tsfile');
+  const r = temporaryReader(t, 'bad.tsfile');
+  const file = r.file,
+    dir = path.dirname(file);
   fs.writeFileSync(file, 'This is not a TsFile');
-  const r = reader(t, file);
   await assert.rejects(r.open(), /error|corrupt|failed/i);
   await assert.rejects(new Reader(file, path.join(dir, 'absent')).open(), /ENOENT/);
 });

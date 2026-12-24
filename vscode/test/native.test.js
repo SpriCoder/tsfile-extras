@@ -43,8 +43,8 @@ test('queries reuse one process and preserve special values without CLI or Pytho
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tsfile values '));
   const file = path.join(dir, 'floating point.tsfile');
   const r = new Reader(file, executable('tsfile-viewer'), path.join(dir, 'absent-cli'));
-  t.after(() => {
-    r.dispose();
+  t.after(async () => {
+    await r.dispose();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   });
   const cases = ['NaN', 'Inf', '-Inf', '\\N', '1.5'];
@@ -101,4 +101,20 @@ test('table codec details are fetched only on demand', async (t) => {
   await r.open();
   const catalog = await r.codecs();
   assert.equal(catalog.objects[1].columns[0].encoding, 'PLAIN');
+});
+
+test('dispose releases the native file handle before fixture cleanup', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tsfile close '));
+  const file = path.join(dir, 'input.tsfile');
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'complex_tree.tsfile'), file);
+  const r = new Reader(file);
+  t.after(async () => {
+    await r.dispose();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await r.open();
+  const process = r.native.child;
+  await r.dispose();
+  assert.equal(process.exitCode, 0);
+  fs.unlinkSync(file);
 });

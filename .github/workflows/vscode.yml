@@ -109,6 +109,7 @@ jobs:
       - name: Build native reader and stage runtime
         run: pnpm run stage build/sdk
       - name: Test the native reader and webview
+        timeout-minutes: 4
         run: pnpm test
       - name: Create VSIX
         run: pnpm run package

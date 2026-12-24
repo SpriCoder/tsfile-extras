@@ -69,7 +69,7 @@
   },
   "scripts": {
     "stage": "node scripts/stage.js",
-    "test": "node --test test/reader.test.js test/ui.test.js test/native.test.js",
+    "test": "node --test --test-reporter=tap test/reader.test.js test/ui.test.js test/native.test.js",
     "package": "node scripts/package.js",
     "smoke": "node scripts/smoke.js",
     "verify": "node scripts/verify.js"

@@ -204,9 +204,19 @@ class NativeReader {
     this.bin = bin;
   }
 
-  close() {
-    this.child?.kill();
+  async close(force = false) {
+    const child = this.child;
+    if (!child) return;
     this.child = null;
+    // EOF lets the idle backend release its reader normally. For an incomplete
+    // response the pipe may be full, so stop the writer before waiting.
+    if (force) {
+      child.kill('SIGKILL');
+      // The frame iterator can be suspended at yield with unread bytes.
+      // Do not wait for close on a paused pipe.
+      child.stdout.destroy();
+    } else child.stdin.end();
+    await this.closed;
   }
 
   async next(signal) {
@@ -218,8 +228,10 @@ class NativeReader {
 
   async open(signal) {
     signal?.throwIfAborted();
-    this.close();
+    await this.close();
+    signal?.throwIfAborted();
     const child = (this.child = spawn(this.bin, [], { windowsHide: true, stdio: 'pipe' }));
+    this.closed = new Promise((resolve) => child.once('close', resolve));
     this.input = frames(child.stdout);
     this.failure = new Promise((resolve) => {
       let detail = '';
@@ -242,7 +254,7 @@ class NativeReader {
       child.stdin.write(text(this.file));
       return (await this.next(signal)).catalog();
     } catch (e) {
-      this.close();
+      await this.close(true);
       throw e;
     } finally {
       signal?.removeEventListener('abort', abort);
@@ -287,7 +299,7 @@ class NativeReader {
       complete = true;
     } finally {
       signal?.removeEventListener('abort', abort);
-      if (!complete) this.close();
+      if (!complete) await this.close(true);
     }
   }
 }

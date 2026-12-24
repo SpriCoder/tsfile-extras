@@ -39,9 +39,9 @@ async function until(predicate) {
 }
 async function setup(t, model) {
   let file = resolve(__dirname, './fixtures/complex_' + model + '.tsfile');
+  let dir;
   if (model === 'pumps') {
-    const dir = mkdtempSync(resolve(tmpdir(), 'tsfile-viewer-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+    dir = mkdtempSync(resolve(tmpdir(), 'tsfile-viewer-'));
     file = resolve(dir, 'pumps.tsfile');
     execFileSync(process.execPath, ['scripts/example.js', file], { cwd: resolve(__dirname, '..') });
   }
@@ -106,9 +106,10 @@ async function setup(t, model) {
       }
     },
   });
-  t.after(() => {
-    reader.dispose();
+  t.after(async () => {
     w.close();
+    await reader.dispose();
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     assert.deepEqual(failures, []);
   });
   // Load the same scripts and message boundary as the packaged Webview.

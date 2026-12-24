@@ -155,14 +155,14 @@ class Reader {
     this.bin = cli;
     this.native = new NativeReader(file, bin);
   }
-  dispose() {
-    this.native.close();
+  async dispose() {
     this.db?.close();
     this.db = null;
     this.cache = null;
+    await this.native.close();
   }
   async open(signal) {
-    this.dispose();
+    await this.dispose();
     this.layout = null;
     this.statsCache = null;
     const catalog = await this.native.open(signal);
