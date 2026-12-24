@@ -1,0 +1,53 @@
+<!--
+  Licensed to the Apache Software Foundation (ASF) under one
+  or more contributor license agreements.  See the NOTICE file
+  distributed with this work for additional information
+  regarding copyright ownership.  The ASF licenses this file
+  to you under the Apache License, Version 2.0 (the
+  License); you may not use this file except in compliance
+  with the License.  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing,
+  software distributed under the License is distributed on an
+  "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+  KIND, either express or implied.  See the License for the
+  specific language governing permissions and limitations
+  under the License.
+-->
+
+# TsFile Viewer for VS Code
+
+[English](README.md)
+
+扩展将 `.tsfile` 注册为 VS Code 的只读自定义编辑器。扩展内置常驻 C++ 读取程序、TsFile 2.5.1 运行库、命令行程序和 ECharts。使用时无需另外安装 Python、JDK、Node.js 或 TsFile。扩展不会上传数据，也不启动 HTTP 服务。
+
+## 试用
+
+1. 在 VS Code 桌面版的命令面板运行 **Extensions: Install from VSIX…**，选择匹配当前平台的安装包。目标包括 Linux、macOS 和 Windows 的 x64 与 ARM64，具体以对应平台通过测试的制品为准。
+2. 在已信任的本地工作区打开 `.tsfile`，也可运行 **TsFile: Open File…**。已有其他文件关联时，在文件页签选择 **Reopen Editor With… → TsFile Viewer**。
+3. 树模型可多选设备。表模型一次选择一张表，在 **筛选** 中可组合 TAG 条件、选择设备。**列出所有设备** 会读取文件统计，可能触发扫描。
+4. 切换 **Schema**、**统计** 和 **物理结构** 查看列定义、测点统计、ChunkGroup、Chunk 及 Page。表模型的 Schema 支持在表结构和设备测点之间切换，设备由完整 TAG 元组标识。物理结构显示整个文件。
+5. **视图** 可将当前表或设备、列、条件、排序、时间单位及图表配置保存在本地工作区。保存的是查询条件，不包含原始行。再次打开相同文件后从菜单恢复。
+
+## 查询和图表
+
+- 默认读取首个对象。左侧勾选测点可投影列，留空读取全部。在数据表中单击列头排序、双击行查看详情，也可用上下键和回车。每页支持 1–1,000 行及自定义偏移。
+- 默认预览每个选中对象前 5,000 行。时间及 TAG 条件会先传给原生读取程序。值域、设备组合、排序和图表基于当前加载范围。预览被截断时可点 **查询全部**，或先缩短时间范围。**重置** 恢复预览。值域条件可限定到一个测点，或匹配任一同时满足上下界的数值列。
+- 默认展示原始时间，工具栏可选择 UTC 显示精度（秒、毫秒、微秒、纳秒）。**筛选 → 文件时间单位** 按时间戳量级自动推断，无法推断时跟随显示精度。相对时间或接近 1970 年的时间戳可能产生歧义，请手动指定文件单位。
+- 时间框接受文件单位的原始整数，两端均包含在内。使用 **筛选** 中的 UTC 日期选择器会自动换算为文件单位。切换显示精度保留原始整数边界、窗口大小和导出值。悬停时间列或查看原始行可核对完整时间戳。
+- 默认绘制第一个数值测点。勾选左侧测点时，图表同步展示所选测点中可绘制的曲线，各设备独立绘制。使用 **选择曲线** 可单独调整图表，取消全部勾选可显示所有适用曲线。下次修改左侧测点时重新同步。图例可隐藏曲线，拖动底部滑块或在图上滚动缩放。点击数据点定位记录，点击聚合点可查看时间窗口和代表行。
+- 聚合支持最小值、最大值、平均值和非空计数。窗口使用文件时间单位，按时间零点对齐。最大值和最小值定位极值行，平均值和计数展示代表行。大序列自动使用 LTTB 分段降采样，包含断点时可额外保留空值。可同时绘制至多 64 条序列，总目标点数预算约 10 万。图表坐标和平均值采用双精度数。
+- **导出** 可将完整筛选结果按当前排序保存为 CSV 或 JSON，不受页面、预览行数或曲线降采样限制。JSON 中的时间戳和 INT64 是十进制字符串。CSV 使用 `\N` 表示空值，空字符串使用 `""`，开头的反斜杠进行转义。图表可保存为 PNG 或 SVG。
+
+## 运行边界
+
+- 适用于受信任的本地文件。文件选择和最近访问使用 VS Code 自身功能。没有服务器目录、上传、共享视图或浏览器版。外部写入文件后通过右上角刷新重新加载。
+- 每个编辑器使用独立 Worker。C++ 子进程复用同一个 Reader，按批次把数据传入临时 SQLite 数据库，当前查询的索引和元数据随编辑器关闭而释放。全量扫描、排序、统计和导出需要时间及临时磁盘空间。可取消进行中的读取。单次投影上限为 1,998 列，包含时间和设备标识。
+- 读取 TIME、TAG 和 FIELD。额外的 ATTRIBUTE 定义只在 Schema 显示。数据表和导出可区分 NaN、正负无穷和空值，JSON 将三个非有限值分别写为字符串 `NaN`、`Infinity` 和 `-Infinity`，图表按断点显示。单个传输帧上限为 64 MiB。
+- 表的编码信息、统计汇总和物理结构按需调用内置 CLI。统计视图中的非有限值可能显示为空，物理结构依赖 2.5.1 的 sketch 文本格式。
+
+## 构建和验证
+
+参见[构建指南](README.md#build-and-test)。使用与目标平台匹配的官方 2.5.1 SDK 压缩包。CI 校验 SDK、编译读取程序、运行测试，并从解包后的 VSIX 验证树模型和表模型。下载对应架构的制品，解压后选择其中的 `.vsix` 安装。当前使用本地测试发布者标识 `tsfile-local`。

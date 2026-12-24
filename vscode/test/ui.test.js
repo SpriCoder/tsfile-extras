@@ -1,0 +1,318 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * License); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { resolve } = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { JSDOM } = require('jsdom');
+const { Reader } = require('../src/reader');
+const web = (name) => readFileSync(resolve(__dirname, '../web', name), 'utf8');
+
+async function until(predicate) {
+  for (let i = 0; i < 600; i++) {
+    if (predicate()) return;
+    await delay(15);
+  }
+  assert.ok(predicate(), 'UI did not finish updating: ' + String(predicate));
+}
+async function setup(t, model) {
+  let file = resolve(__dirname, './fixtures/complex_' + model + '.tsfile');
+  if (model === 'pumps') {
+    const dir = mkdtempSync(resolve(tmpdir(), 'tsfile-viewer-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+    file = resolve(dir, 'pumps.tsfile');
+    execFileSync(process.execPath, ['scripts/example.js', file], { cwd: resolve(__dirname, '..') });
+  }
+  const reader = new Reader(file);
+  const dom = new JSDOM(web('index.html'), { runScripts: 'outside-only' });
+  const w = dom.window,
+    doc = w.document,
+    $ = (id) => doc.getElementById(id);
+  const change = (id, v, event = 'change') => {
+    $(id).value = v;
+    $(id).dispatchEvent(new w.Event(event, { bubbles: true }));
+  };
+  const tab = (name) => doc.querySelector('[data-tab="' + name + '"]').click();
+  const charts = [],
+    events = [];
+  w.ResizeObserver = class {
+    observe() {}
+  };
+  w.HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  w.HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  w.echarts = {
+    init: () => ({
+      setOption(params) {
+        charts.push(params);
+      },
+      clear() {},
+      resize() {},
+      on(type, fn) {
+        events.push(fn);
+      },
+    }),
+  };
+  const failures = [];
+  w.addEventListener('error', (event) => failures.push(event.message));
+  w.acquireVsCodeApi = () => ({
+    postMessage: async (msg) => {
+      const { type, q, id } = msg;
+      try {
+        if (type === 'cancel' || type === 'rendered') return;
+        if (type === 'saveView') {
+          const saved = [{ name: 'filtered', q: JSON.parse(JSON.stringify(q)), unit: msg.unit }];
+          w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'views', saved } }));
+          return;
+        }
+        if (type === 'renderError') throw Error(msg.error);
+        let result;
+        if (type === 'open') result = await reader.open();
+        if (type === 'query') {
+          result = await reader.query(q);
+          if (q.draw) result.chart = await reader.chart(q);
+        }
+        if (type === 'codecs') result = await reader.codecs();
+        if (type === 'stats') result = await reader.statistics();
+        if (type === 'structure') result = await reader.structure();
+        w.dispatchEvent(new w.MessageEvent('message', { data: { id, type, result } }));
+      } catch (e) {
+        failures.push(e.message);
+      }
+    },
+  });
+  t.after(() => {
+    reader.dispose();
+    w.close();
+    assert.deepEqual(failures, []);
+  });
+  // Load the same scripts and message boundary as the packaged Webview.
+  const vm = require('node:vm');
+  for (const name of ['chart.js', 'grid.js', 'viewer.js'])
+    vm.runInContext(web(name), dom.getInternalVMContext(), { filename: name });
+  await until(() => charts.length);
+  return { $, doc, tab, charts, events, change, w };
+}
+
+test('pumps: checking pressure then temperature plots both stations for each field', async (t) => {
+  const { $, charts } = await setup(t, 'pumps');
+  const field = (name) =>
+    $('fields')
+      .querySelector('input[value="' + name + '"]')
+      .click();
+  field('pressure');
+  await until(() => charts.at(-1).series[0].name.endsWith('pressure'));
+  field('temperature');
+  await until(() => $('rows').textContent.includes('temperature'));
+  const lines = charts.at(-1).series;
+  assert.equal(lines.length, 4);
+  for (const station of ['S1', 'S2']) {
+    for (const name of ['temperature', 'pressure'])
+      assert.ok(
+        lines.some((s) => s.name.includes(station) && s.name.endsWith(name) && s.data.length === 360)
+      );
+  }
+  $('chartPick').click();
+  $('chartChoices').querySelector('input[value="pressure"]').click();
+  await until(() => charts.at(-1).series.length === 2);
+  assert.ok(charts.at(-1).series.every((s) => s.name.endsWith('temperature')));
+  assert.match($('rows').textContent, /pressure/);
+  field('temperature');
+  await until(() => charts.at(-1).series[0].name.endsWith('pressure'));
+});
+
+test('pumps: seconds display preserves millisecond timestamps and filters', async (t) => {
+  const { $, charts, change, events } = await setup(t, 'pumps');
+  const time = () => $('rows').querySelector('tbody td');
+  const raw = String(Date.UTC(2026, 11, 17, 9));
+  assert.equal(time().textContent, raw);
+  change('unit', 's');
+  assert.equal(time().textContent, '2026-12-17 09:00:00');
+  assert.equal(time().title, raw);
+  const plot = charts.at(-1);
+  assert.equal(plot.xAxis.axisLabel.formatter(0), '09:00:00');
+  assert.equal(plot.xAxis.axisLabel.formatter(3590000), '09:59:50');
+  assert.match(plot.tooltip.formatter([{ data: plot.series[0].data[0] }]), /^2026-12-17 09:00:00\n/);
+  assert.match($('start').placeholder, /ms/);
+  assert.equal($('windowUnit').textContent, 'ms');
+  events[0]({ data: plot.series[0].data[0], seriesName: plot.series[0].name });
+  assert.match($('drill').textContent, /2026-12-17 09:00:00/);
+  assert.ok($('pairs').textContent.includes(raw));
+  $('closeDialog').click();
+  $('filters').click();
+  change('from', '2026-12-17T09:59:50');
+  assert.equal($('start').value, String(Number(raw) + 3590000));
+  await until(() => $('range').textContent === '1–2 / 2 行');
+  change('unit', 'ms');
+  assert.equal(time().textContent, '2026-12-17 09:59:50.000');
+  assert.equal($('from').valueAsNumber, Number(raw) + 3590000);
+  assert.equal($('start').value, String(Number(raw) + 3590000));
+  change('unit', 'raw');
+  assert.equal(time().textContent, String(Number(raw) + 3590000));
+});
+
+test('UTC labels keep the date across midnight and use exact signed timestamps', async (t) => {
+  const { w, charts } = await setup(t, 'tree');
+  const time = { source: 'ns', unit: 'ns' };
+  assert.equal(w.timeText('-1', time), '1969-12-31 23:59:59.999999999');
+  assert.equal(w.timeText('1797498000123456789', time), '2026-12-17 09:00:00.123456789');
+  assert.equal(w.timeText('-1', { source: 'us', unit: 'ms' }), '1969-12-31 23:59:59.999');
+  assert.equal(w.timeText('15', { source: 's', unit: 'us' }), '1970-01-01 00:00:15.000000');
+  for (const [unit, digits] of [
+    ['s', 0],
+    ['ms', 3],
+    ['us', 6],
+    ['ns', 9],
+  ]) {
+    const t = '1797498000' + '0'.repeat(digits);
+    assert.equal(w.inferTimeUnit([{ values: ['0'] }, { values: [t] }]), unit);
+  }
+  assert.equal(w.inferTimeUnit([{ values: ['10'] }]), undefined);
+  const series = [
+    {
+      name: 'midnight',
+      data: [
+        { t: '-1000', v: 1 },
+        { t: '1000', v: 2 },
+      ],
+    },
+  ];
+  w.createPlot(() => {}).show({ series }, { source: 'ms', unit: 's' });
+  const axis = charts.at(-1).xAxis;
+  assert.equal(axis.axisLabel.formatter(0), '1969-12-31\n23:59:59');
+  assert.equal(axis.axisLabel.formatter(2000), '1970-01-01\n00:00:01');
+  assert.equal(axis.minInterval, 1000);
+});
+
+test('tree Webview plots the selected measurements together and resets on clear', async (t) => {
+  const { $, charts } = await setup(t, 'tree');
+  $('objects').querySelector('input[value="root.test.d1"]').click();
+  await until(() => $('rows').textContent.includes('m1'));
+  $('fields').querySelector('input[value="m1"]').click();
+  $('fields').querySelector('input[value="m2"]').click();
+  await until(() => charts.at(-1).series.length === 2);
+  assert.deepEqual(
+    Array.from(charts.at(-1).series, (s) => s.name),
+    ['root.test.d1 · m1', 'root.test.d1 · m2']
+  );
+  $('allFields').click();
+  await until(() => charts.at(-1).series.length === 1);
+  assert.match($('rows').textContent, /m3/);
+  $('allFields').click();
+  // Both root.t3 and root.test.d1 remain selected, with six chartable fields in total.
+  await until(() => charts.at(-1).series.length === 6);
+  assert.ok(charts.at(-1).series.some((s) => s.name === 'root.t3 · xx_double'));
+});
+
+test('tree Webview: multi-selection, page drill-down, time and physical views', async (t) => {
+  const { $, doc, tab, charts, events, change } = await setup(t, 'tree');
+  assert.match($('info').textContent, /树模型/);
+  $('allObjects').click();
+  await until(() => $('range').textContent.includes('60 行'));
+  change('size', '5');
+  await until(() => $('page').textContent === '1 / 12');
+  const s = charts.at(-1).series[0];
+  events[0]({ data: s.data.at(-1), seriesName: s.name });
+  await until(() => $('dialog').open);
+  assert.match($('pairs').textContent, /root\.t3/);
+  assert.equal($('page').textContent, '12 / 12');
+  $('closeDialog').click();
+  change('start', '15', 'input');
+  await until(() => $('range').textContent.includes('15 行'));
+  tab('physical');
+  await until(() => $('hits').textContent === '3 条');
+  change('level', 'pages', 'input');
+  assert.equal($('hits').textContent, '11 条');
+  change('search', 'xx_double', 'input');
+  assert.equal($('hits').textContent, '1 条');
+  tab('schema');
+  assert.equal($('hits').textContent, '11 条');
+  doc.querySelectorAll('#objects input')[2].click();
+  tab('data');
+  await until(() => $('range').textContent.includes('10 行'));
+  assert.doesNotMatch($('rows').textContent, /xxx_int/);
+});
+
+test('table Webview: named tags, no cross-device line, filters and schema switch', async (t) => {
+  const { $, tab, charts, change } = await setup(t, 'table');
+  $('objects').querySelectorAll('input')[1].click();
+  await until(() => $('rows').textContent.includes('rack1'));
+  assert.equal(charts.at(-1).series.length, 15);
+  assert.ok(charts.at(-1).series.every((s) => s.data.length === 1));
+  $('filters').click();
+  $('tagAdd').click();
+  const input = $('tagRows').querySelector('input');
+  input.value = 'null';
+  input.oninput();
+  await until(() => $('range').textContent === '1–1 / 1 行');
+  assert.match($('rows').textContent, /rack2/);
+  tab('schema');
+  assert.equal($('hits').textContent, '4 条');
+  change('schemaMode', 'devices');
+  await until(() => $('hits').textContent === '20 条');
+  assert.match($('metadata').textContent, /site=NULL/);
+  assert.match($('metadata').textContent, /site="null"/);
+  tab('stats');
+  assert.equal($('hits').textContent, '20 条');
+  tab('data');
+  await until(() => $('busy').hidden);
+  $('reset').click();
+  await until(() => $('range').textContent.includes('20 行'));
+  change('unit', 'ns');
+  assert.match($('rows').textContent, /1970-01-01 00:00:00.000000001/);
+});
+
+test('saved table view restores the selected table, TAG rules and timestamp unit', async (t) => {
+  const { $, change } = await setup(t, 'table');
+  $('objects').querySelectorAll('input')[1].click();
+  await until(() => $('rows').textContent.includes('rack1'));
+  $('filters').click();
+  $('tagAdd').click();
+  const input = $('tagRows').querySelector('input');
+  input.value = 'null';
+  input.oninput();
+  await until(() => $('range').textContent === '1–1 / 1 行');
+  change('sourceUnit', 's');
+  change('unit', 'ms');
+  const rendered = $('rows').querySelector('tbody td').textContent;
+  const option = $('views').ownerDocument.createElement('option');
+  option.value = 'save';
+  $('views').append(option);
+  change('views', 'save');
+  $('objects').querySelectorAll('input')[0].click();
+  await until(() => $('rows').textContent.includes('value'));
+  change('unit', 'raw');
+  change('sourceUnit', 'auto');
+  change('views', '0');
+  await until(() => $('range').textContent === '1–1 / 1 行');
+  assert.equal($('tagRows').querySelector('input').value, 'null');
+  assert.match($('rows').textContent, /rack2/);
+  assert.equal($('unit').value, 'ms');
+  assert.equal($('sourceUnit').value, 's');
+  assert.equal($('rows').querySelector('tbody td').textContent, rendered);
+});

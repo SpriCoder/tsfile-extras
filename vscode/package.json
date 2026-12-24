@@ -1,0 +1,92 @@
+{
+  "_license": [
+    "Licensed to the Apache Software Foundation (ASF) under one",
+    "or more contributor license agreements.  See the NOTICE file",
+    "distributed with this work for additional information",
+    "regarding copyright ownership.  The ASF licenses this file",
+    "to you under the Apache License, Version 2.0 (the",
+    "License); you may not use this file except in compliance",
+    "with the License.  You may obtain a copy of the License at",
+    "",
+    "    http://www.apache.org/licenses/LICENSE-2.0",
+    "",
+    "Unless required by applicable law or agreed to in writing,",
+    "software distributed under the License is distributed on an",
+    "\"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY",
+    "KIND, either express or implied.  See the License for the",
+    "specific language governing permissions and limitations",
+    "under the License."
+  ],
+  "name": "tsfile-viewer",
+  "displayName": "TsFile Viewer",
+  "publisher": "tsfile-local",
+  "description": "Browse local TsFile data, metadata and time series in a read-only editor.",
+  "version": "0.2.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.110.0",
+    "node": ">=22.16"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "tsfile",
+    "iotdb",
+    "time series"
+  ],
+  "main": "./src/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": false,
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "tsfile.viewer",
+        "displayName": "TsFile Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.tsfile"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "command": "tsfile.open",
+        "title": "TsFile: Open File…"
+      }
+    ]
+  },
+  "scripts": {
+    "stage": "node scripts/stage.js",
+    "test": "node --test test/reader.test.js test/ui.test.js test/native.test.js",
+    "package": "node scripts/package.js",
+    "smoke": "node scripts/smoke.js",
+    "verify": "node scripts/verify.js"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "3.6.2",
+    "echarts": "6.1.0",
+    "prettier": "3.6.2",
+    "jsdom": "26.1.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/apache/tsfile-extras.git",
+    "directory": "vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/apache/tsfile-extras/issues"
+  },
+  "homepage": "https://github.com/apache/tsfile-extras/tree/main/vscode"
+}
