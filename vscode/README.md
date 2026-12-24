@@ -17,21 +17,25 @@
   under the License.
 -->
 
-# TsFile Viewer for VS Code
+# Apache TsFile Viewer for VS Code
 
 [中文](https://github.com/apache/tsfile-extras/blob/main/vscode/README-zh.md)
 
-Open a local `.tsfile` in a read-only desktop editor. Inspect table and tree
-schemas, filter rows, compare devices on a chart, and inspect chunk groups,
-chunks and pages. The user interface is in Simplified Chinese. The extension
-runs locally and includes its own TsFile runtime and ECharts. It does not
-require a Python environment, a JDK or a separate TsFile installation.
+Open a local `.tsfile` directly in VS Code. Inspect table and tree schemas,
+filter rows, compare devices on a chart, and explore chunk groups, chunks and
+pages. The editor is read-only and its controls are in Simplified Chinese.
+The extension runs locally and includes the TsFile runtime and ECharts.
+You do not need Python, a JDK or a separate TsFile installation.
 
 ## Install and use
 
-1. Download the **VS Code Viewer** workflow artifact for the machine running
-   the extension host. Extract the ZIP and select the VSIX with **Extensions:
-   Install from VSIX…** in desktop VS Code 1.110 or newer.
+The extension ID is `apache-tsfile.tsfile-viewer`. If you previously installed
+`tsfile-local.tsfile-viewer`, disable it first. Both extensions register the
+same editor and commands, and VS Code treats them as separate installations.
+
+1. Choose the VSIX for the operating system and architecture of the extension
+   host. In desktop VS Code 1.110 or newer, run **Extensions: Install from VSIX…**
+   and select the file.
 2. Open a trusted local workspace. Choose **TsFile: Open File…** or open a
    `.tsfile` directly. Use **Reopen Editor With…** to change the file association.
 3. Pick a table or tree devices and select measurements. Adjust the time bounds
@@ -74,11 +78,16 @@ CLI and desktop executable paths if needed.
 
 The workflow targets Linux (Ubuntu 22.04 runners), macOS (12.0 native
 deployment target) and Windows (MSVC Release with /MT), each on x64 and
-ARM64. VS Code and OS runtime requirements still apply. Each job verifies a
-pinned SDK checksum, runs the reader and webview tests, packages a platform
-VSIX, extracts it and queries both models using its bundled binaries. The
-artifacts contain the VSIX and a SHA-256 file. The workflow uses the local
-publisher ID `tsfile-local` and does not publish to a registry.
+ARM64. The Linux builds require glibc 2.34 or newer, libcurl.so.4 and
+libuuid.so.1. VS Code and OS runtime requirements still apply.
+
+Each job verifies a pinned SDK checksum, runs the reader and webview tests,
+and packages a platform VSIX. The packaging script renders a 128 × 128 PNG
+from the [Apache TsFile website icon](https://github.com/apache/tsfile/blob/d50399a0d/docs/src/.vuepress/public/home_icon.svg).
+The job checks the publisher, target and icon in the archive, then queries
+both models with the extracted binaries. The **VS Code Viewer** workflow
+produces ZIP artifacts containing a VSIX and its SHA-256 checksum. It does
+not publish to a registry.
 
 ## Reader and limits
 

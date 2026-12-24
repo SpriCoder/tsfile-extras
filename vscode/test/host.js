@@ -26,6 +26,8 @@ const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
 exports.run = async () => {
+  const viewer = vscode.extensions.getExtension('apache-tsfile.tsfile-viewer');
+  assert.ok(viewer, 'VS Code did not register the Apache TsFile Viewer extension');
   const profile = process.env.TSFILE_TEST_PROFILE;
   const logs = path.join(profile, 'logs');
   const fixtures = path.resolve(__dirname, './fixtures');
@@ -50,6 +52,7 @@ exports.run = async () => {
       if (detail.split(marker).length - 1 >= expected.get(marker)) break;
     }
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+    assert.ok(viewer.isActive, 'Expected the installed Apache TsFile Viewer to be active');
     assert.equal(tab?.input?.viewType, 'tsfile.viewer', tab?.label);
     assert.ok(
       detail.split(marker).length - 1 >= expected.get(marker),

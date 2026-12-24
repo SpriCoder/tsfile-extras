@@ -17,7 +17,7 @@
   under the License.
 -->
 
-# TsFile Viewer for VS Code
+# Apache TsFile Viewer for VS Code
 
 [English](README.md)
 
@@ -25,7 +25,9 @@
 
 ## 试用
 
-1. 在 VS Code 桌面版的命令面板运行 **Extensions: Install from VSIX…**，选择匹配当前平台的安装包。目标包括 Linux、macOS 和 Windows 的 x64 与 ARM64，具体以对应平台通过测试的制品为准。
+扩展 ID 为 `apache-tsfile.tsfile-viewer`。如果安装过 `tsfile-local.tsfile-viewer`，请先禁用旧版。VS Code 会把它们识别为两个独立扩展，同时启用会重复注册相同的编辑器和命令。
+
+1. 在 VS Code 1.110 或更新的桌面版中运行 **Extensions: Install from VSIX…**，选择匹配扩展宿主平台的安装包。支持 Linux、macOS 和 Windows 的 x64 与 ARM64。Linux 包需要 glibc 2.34 或更高版本、libcurl.so.4 和 libuuid.so.1。
 2. 在已信任的本地工作区打开 `.tsfile`，也可运行 **TsFile: Open File…**。已有其他文件关联时，在文件页签选择 **Reopen Editor With… → TsFile Viewer**。
 3. 树模型可多选设备。表模型一次选择一张表，在 **筛选** 中可组合 TAG 条件、选择设备。**列出所有设备** 会读取文件统计，可能触发扫描。
 4. 切换 **Schema**、**统计** 和 **物理结构** 查看列定义、测点统计、ChunkGroup、Chunk 及 Page。表模型的 Schema 支持在表结构和设备测点之间切换，设备由完整 TAG 元组标识。物理结构显示整个文件。
@@ -50,4 +52,6 @@
 
 ## 构建和验证
 
-参见[构建指南](README.md#build-and-test)。使用与目标平台匹配的官方 2.5.1 SDK 压缩包。CI 校验 SDK、编译读取程序、运行测试，并从解包后的 VSIX 验证树模型和表模型。下载对应架构的制品，解压后选择其中的 `.vsix` 安装。当前使用本地测试发布者标识 `tsfile-local`。
+参见[构建指南](README.md#build-and-test)。使用与目标平台匹配的官方 2.5.1 SDK 压缩包。CI 校验 SDK、编译读取程序、运行测试，并从 Apache TsFile 官网的 SVG 生成 128 × 128 像素的插件图标。打包后检查发布者、平台和图标，再用解包后的 VSIX 验证树模型和表模型。
+
+**VS Code Viewer** 工作流仅生成制品，不会发布到扩展市场。下载对应架构的 ZIP，解压后可得到 `.vsix` 和 SHA-256 校验文件。

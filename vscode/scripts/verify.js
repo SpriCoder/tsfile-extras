@@ -26,7 +26,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { name, version, publisher } = require('../package.json');
+const { name, version, publisher, icon } = require('../package.json');
 const target = process.platform + '-' + process.arch;
 const file = name + '-' + target + '-' + version + '.vsix';
 const archive = path.resolve(__dirname, '../dist', file);
@@ -39,8 +39,14 @@ async function verify() {
     const root = path.join(dir, 'extension');
     const xml = fs.readFileSync(path.join(dir, 'extension.vsixmanifest'), 'utf8');
     assert.ok(xml.includes('TargetPlatform="' + target + '"'));
+    assert.ok(xml.includes('Publisher="' + publisher + '"'));
+    assert.ok(xml.includes('Id="' + name + '"'));
+    assert.ok(xml.includes('<Icon>extension/' + icon + '</Icon>'));
     const pkg = require(path.join(root, 'package.json'));
-    assert.deepEqual([pkg.name, pkg.version, pkg.publisher], [name, version, publisher]);
+    assert.deepEqual([pkg.name, pkg.version, pkg.publisher, pkg.icon], [name, version, publisher, icon]);
+    const png = fs.readFileSync(path.join(root, icon));
+    assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [128, 128]);
     for (const entry of [
       'LICENSE.txt',
       'NOTICE',

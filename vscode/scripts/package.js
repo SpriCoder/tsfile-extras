@@ -21,8 +21,9 @@
 
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
+const { initWasm, Resvg } = require('@resvg/resvg-wasm');
 const { createVSIX } = require('@vscode/vsce');
-const { name, version } = require('../package.json');
+const { icon, name, version } = require('../package.json');
 const target = process.platform + '-' + process.arch;
 const packagePath = 'dist/' + name + '-' + target + '-' + version + '.vsix';
 const bin = 'runtime/bin/tsfile-cli' + (process.platform === 'win32' ? '.exe' : '');
@@ -31,9 +32,17 @@ const { executable } = require('../src/native');
 fs.accessSync(executable('tsfile-viewer'), fs.constants.X_OK);
 fs.accessSync('web/vendor/echarts.min.js');
 fs.mkdirSync('dist', { recursive: true });
-createVSIX({ target, packagePath, dependencies: false, skipLicense: false })
-  .then(() => console.log(packagePath))
-  .catch((e) => {
-    console.error(e);
-    process.exitCode = 1;
-  });
+
+async function packageExtension() {
+  // VS Code requires a raster icon. Render the same source on every build host.
+  await initWasm(fs.readFileSync(require.resolve('@resvg/resvg-wasm/index_bg.wasm')));
+  const logo = new Resvg(fs.readFileSync('resources/tsfile.svg'));
+  fs.writeFileSync(icon, logo.render().asPng());
+  await createVSIX({ target, packagePath, dependencies: false, skipLicense: false });
+  console.log(packagePath);
+}
+
+packageExtension().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

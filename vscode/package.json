@@ -18,9 +18,10 @@
     "under the License."
   ],
   "name": "tsfile-viewer",
-  "displayName": "TsFile Viewer",
-  "publisher": "tsfile-local",
-  "description": "Browse local TsFile data, metadata and time series in a read-only editor.",
+  "displayName": "Apache TsFile Viewer",
+  "publisher": "apache-tsfile",
+  "icon": "resources/tsfile.png",
+  "description": "Open Apache TsFile files in VS Code, inspect schemas, plot time series, and export filtered rows to CSV or JSON.",
   "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
@@ -75,10 +76,11 @@
     "verify": "node scripts/verify.js"
   },
   "devDependencies": {
-    "@vscode/vsce": "3.6.2",
+    "@resvg/resvg-wasm": "2.6.2",
+    "@vscode/vsce": "4.1.1",
     "echarts": "6.1.0",
-    "prettier": "3.6.2",
-    "jsdom": "26.1.0"
+    "jsdom": "26.1.0",
+    "prettier": "3.6.2"
   },
   "repository": {
     "type": "git",
