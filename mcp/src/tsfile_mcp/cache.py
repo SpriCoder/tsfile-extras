@@ -29,8 +29,13 @@ import pyarrow as pa
 from .security import is_glob_pattern, is_remote_uri
 
 
-def file_fingerprint(path: str) -> tuple[int, int] | None:
-    """Return (size, mtime_ns) for a single local file, or None if not stat-able."""
+def file_fingerprint(path: str) -> tuple[int, int, int, int, int] | None:
+    """Return (dev, ino, size, mtime_ns, ctime_ns) for a local file, or None.
+
+    Including device/inode and ctime_ns detects both atomic replacements (mv)
+    and in-place overwrites that preserve size and mtime (e.g. cp -p /
+    shutil.copy2) on POSIX filesystems without hashing file contents.
+    """
     if is_remote_uri(path) or is_glob_pattern(path):
         return None
     try:
@@ -39,7 +44,7 @@ def file_fingerprint(path: str) -> tuple[int, int] | None:
         return None
     if not os.path.isfile(path):
         return None
-    return (st.st_size, st.st_mtime_ns)
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 @dataclass

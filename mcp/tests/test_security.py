@@ -145,3 +145,28 @@ def test_duckdb_external_access_disabled() -> None:
         execute_readonly_sql(
             tbl, "SELECT * FROM read_csv('/etc/hosts')", max_rows=10
         )
+
+
+def test_decimal_values_preserve_exact_precision() -> None:
+    pytest.importorskip("duckdb")
+    tbl = pa.table({"time": [1], "reading": [9007199254740993]})
+    cols, rows, truncated = execute_readonly_sql(
+        tbl,
+        "SELECT 9007199254740993::DECIMAL(20,0) AS a, "
+        "9007199254740992::DECIMAL(20,0) AS b, "
+        "SUM(CAST(reading AS DECIMAL(20,0))) AS s, "
+        "12.340::DECIMAL(10,3) AS frac "
+        "FROM data",
+        max_rows=10,
+    )
+    assert cols == ["a", "b", "s", "frac"]
+    assert truncated is False
+    assert rows == [
+        {
+            "a": "9007199254740993",
+            "b": "9007199254740992",
+            "s": "9007199254740993",
+            "frac": "12.340",
+        }
+    ]
+    assert rows[0]["a"] != rows[0]["b"]

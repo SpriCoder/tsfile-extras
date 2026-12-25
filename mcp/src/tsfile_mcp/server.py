@@ -50,6 +50,7 @@ class ServerConfig:
     cli_bin: str
     policy: SecurityPolicy
     timeout_seconds: float = 60.0
+    cache_enabled: bool = True
     metadata_cache_entries: int = 256
     arrow_cache_bytes: int = 256 * 1024 * 1024
 
@@ -72,13 +73,17 @@ class TsFileMcpBackend:
             max_bytes=config.arrow_cache_bytes
         )
 
+    def clear_caches(self) -> None:
+        self.meta_cache.clear()
+        self.arrow_cache.clear()
+
     def _is_local_dir(self, target: str) -> bool:
         return (not is_remote_uri(target)) and (not is_glob_pattern(target)) and os.path.isdir(target)
 
     def _run_cached_ndjson(
         self, cmd: str, target: str, extra_args: list[str]
     ) -> tuple[list[dict[str, Any]], bool]:
-        fp = file_fingerprint(target)
+        fp = file_fingerprint(target) if self.config.cache_enabled else None
         cache_key = (cmd, target, fp, tuple(extra_args)) if fp is not None else None
         if cache_key is not None:
             hit, cached = self.meta_cache.get(cache_key)
@@ -323,7 +328,7 @@ class TsFileMcpBackend:
         filter_args = build_filter_args(
             tag_filters, tag_match, field_filters, field_match
         )
-        fp = file_fingerprint(target)
+        fp = file_fingerprint(target) if self.config.cache_enabled else None
         cache_key = (
             (
                 target,

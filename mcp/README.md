@@ -56,8 +56,10 @@ binary—`tsfile-mcp` does not duplicate TsFile storage or codec logic.
   - Subprocesses invoked with `shell=False`
   - Configurable `--max-rows` (default 200) and `--max-bytes` (default 256 KiB)
     response caps
-- **In-process LRU Caches**: caches file-fingerprinted metadata responses and
-  byte-budgeted PyArrow tables across repeated tool calls.
+- **In-process LRU Caches**: caches metadata responses and byte-budgeted
+  PyArrow tables across repeated tool calls, keyed by local file stat
+  fingerprint `(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)`. Pass
+  `--no-cache` to disable both caches completely.
 - **Transports**: `stdio` (default) and `streamable-http`.
 
 ## Prerequisites
@@ -140,5 +142,14 @@ TSFILE_CLI_BIN=/path/to/tsfile-cli uv run --extra dev pytest -v
 - `tsfile_sql` loads the filtered Arrow projection into an in-memory DuckDB
   table; narrow `start`/`end`, `measurements`, and pushdown filters before
   running SQL over large datasets.
+- **Exact numeric serialization (`tsfile_sql`)**: DuckDB `DECIMAL` results are
+  serialized as exact decimal strings (e.g. `"9007199254740993"`) so precision
+  beyond IEEE-754 double precision is preserved; non-finite `DECIMAL` / float
+  values (`NaN`, `Infinity`) serialize as JSON `null`.
+- **Local cache invalidation**: caches key local files by
+  `(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)`, which detects atomic
+  replacements and POSIX `cp -p` / `shutil.copy2` overwrites that preserve
+  `mtime`. On filesystems or platforms where `ctime` does not advance on
+  in-place overwrite, pass `--no-cache` to bypass both caches.
 - Remote range-read support depends on a `tsfile-cli` binary compiled with S3 /
   libcurl support.

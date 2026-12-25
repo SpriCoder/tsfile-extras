@@ -52,7 +52,8 @@ Footer 裁剪、TAG/FIELD 过滤下推、存储布局分析及 Apache Arrow IPC 
   - 默认禁用远程 URI，需显式传入 `--allow-remote` 才放行
   - 子进程严格使用 `shell=False`
   - 内置 `--max-rows`（默认 200）与 `--max-bytes`（默认 256 KiB）响应截断保护
-- **进程内 LRU 缓存**：基于文件大小与修改时间指纹缓存元数据与 PyArrow Table。
+- **进程内 LRU 缓存**：基于 `(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)`
+  文件指纹缓存元数据与 PyArrow Table；也可通过 `--no-cache` 完全关闭两级缓存。
 - **双传输模式**：支持 `stdio`（默认）与 `streamable-http`。
 
 ## 前置条件
@@ -109,5 +110,12 @@ TSFILE_CLI_BIN=/path/to/tsfile-cli uv run --extra dev pytest -v
 - 仅提供只读探索与查询能力，不包含写入或修复操作。
 - `tsfile_sql` 会将过滤后的 Arrow 投影载入内存 DuckDB，查询大规模数据集时建议先
   通过 `start`/`end`、`measurements` 和下推条件缩小范围。
+- **`DECIMAL` 精确序列化（`tsfile_sql`）**：DuckDB 返回的 `DECIMAL` 值以精确十进制
+  字符串形式输出（如 `"9007199254740993"`），避免转换为 IEEE-754 `float` 造成
+  精度丢失；非有限值（`NaN`、`Infinity`）序列化为 JSON `null`。
+- **本地缓存失效策略**：本地文件指纹包含 `(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)`，
+  在 POSIX 文件系统上可识别原子替换与保留 `mtime` 的覆盖（如 `cp -p` /
+  `shutil.copy2`）。若运行在 `ctime` 不随原地覆写推进的平台或文件系统上，可传入
+  `--no-cache` 禁用缓存。
 - 远程 `s3://` / `oss://` / `http(s)://` 能力依赖启用 S3/libcurl 编译的
   `tsfile-cli`。

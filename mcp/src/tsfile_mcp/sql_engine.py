@@ -156,8 +156,10 @@ def _json_safe_value(val: Any) -> Any:
         if math.isnan(val) or math.isinf(val):
             return None
         return val
-    if isinstance(val, (decimal.Decimal,)):
-        return float(val)
+    if isinstance(val, decimal.Decimal):
+        if val.is_nan() or val.is_infinite():
+            return None
+        return format(val, "f")
     if isinstance(val, (datetime.datetime, datetime.date, datetime.time)):
         return val.isoformat()
     if isinstance(val, bytes):

@@ -115,6 +115,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="In-process Arrow table LRU cache budget in MiB (default: 256).",
     )
     parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        default=False,
+        help="Disable both in-process metadata and Arrow table caches.",
+    )
+    parser.add_argument(
         "--timeout",
         type=float,
         default=60.0,
@@ -184,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         cli_bin=cli_bin,
         policy=policy,
         timeout_seconds=args.timeout,
+        cache_enabled=not args.no_cache,
         arrow_cache_bytes=args.cache_mb * 1024 * 1024,
     )
     server = create_server(config)

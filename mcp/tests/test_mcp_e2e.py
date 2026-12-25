@@ -269,3 +269,91 @@ def test_mcp_protocol_dispatch_tools_resources_prompts(
         server.get_prompt("explore_dataset", {"path": "."})
     )
     assert len(prompt_res.messages) >= 1
+
+
+def test_decimal_precision_and_file_replacement_invalidation_e2e(
+    sample_lake: tuple[str, Path, Path, Path],
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("duckdb")
+    cli_bin, lake, f1, _ = sample_lake
+    backend = create_server(
+        ServerConfig(
+            cli_bin=cli_bin,
+            policy=SecurityPolicy(root_dir=lake, allow_remote=False),
+        )
+    ).tsfile_backend  # type: ignore[attr-defined]
+
+    # 1. Exact DECIMAL precision preserved in SQL responses.
+    dec = json.loads(
+        backend.sql(
+            path=str(f1),
+            table="sensors",
+            sql=(
+                "SELECT 9007199254740993::DECIMAL(20,0) AS a, "
+                "9007199254740992::DECIMAL(20,0) AS b FROM data LIMIT 1"
+            ),
+        )
+    )
+    assert dec["rows"] == [
+        {"a": "9007199254740993", "b": "9007199254740992"}
+    ]
+
+    # 2. Same-size replacement preserving mtime invalidates both stats & SQL caches.
+    a = lake / "replace_a.tsfile"
+    b = lake / "replace_b.tsfile"
+    for target_file, val in [(a, 21.5), (b, 31.5)]:
+        _write_sample_tsfile(
+            cli_bin, tmp_path / f"{target_file.stem}.csv", target_file, [f"100,bj,{val},true"]
+        )
+        os.utime(target_file, (1700000000, 1700000000))
+    assert a.stat().st_size == b.stat().st_size
+
+    sql_before = json.loads(
+        backend.sql(path=str(a), table="sensors", sql="SELECT temp FROM data")
+    )
+    stats_before = json.loads(backend.stats(path=str(a), table="sensors"))
+    assert sql_before["rows"] == [{"temp": 21.5}]
+    assert sql_before["cache_hit"] is False
+    assert stats_before["cache_hit"] is False
+
+    # Overwrite a with b while preserving mtime and size.
+    shutil.copy2(b, a)
+    sql_after = json.loads(
+        backend.sql(path=str(a), table="sensors", sql="SELECT temp FROM data")
+    )
+    stats_after = json.loads(backend.stats(path=str(a), table="sensors"))
+    assert sql_after["rows"] == [{"temp": 31.5}]
+    assert sql_after["cache_hit"] is False
+    assert stats_after["cache_hit"] is False
+    temp_stat = next(
+        row for row in stats_after["items"] if row.get("field") == "temp"
+    )
+    assert float(temp_stat["max"]) == 31.5
+
+    # 3. cache_enabled=False (--no-cache) never returns cache_hit=True.
+    nocache_backend = create_server(
+        ServerConfig(
+            cli_bin=cli_bin,
+            policy=SecurityPolicy(root_dir=lake, allow_remote=False),
+            cache_enabled=False,
+        )
+    ).tsfile_backend  # type: ignore[attr-defined]
+    assert json.loads(nocache_backend.meta(str(f1)))["cache_hit"] is False
+    assert json.loads(nocache_backend.meta(str(f1)))["cache_hit"] is False
+    assert (
+        json.loads(
+            nocache_backend.sql(
+                path=str(f1), table="sensors", sql="SELECT count(*) AS c FROM data"
+            )
+        )["cache_hit"]
+        is False
+    )
+    assert (
+        json.loads(
+            nocache_backend.sql(
+                path=str(f1), table="sensors", sql="SELECT count(*) AS c FROM data"
+            )
+        )["cache_hit"]
+        is False
+    )

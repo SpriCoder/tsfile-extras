@@ -19,10 +19,15 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+from pathlib import Path
+
 import pyarrow as pa
 import pytest
 
-from tsfile_mcp.cache import ArrowTableLRUCache, MetadataLRUCache
+from tsfile_mcp.cache import ArrowTableLRUCache, MetadataLRUCache, file_fingerprint
+from tsfile_mcp.cli import build_parser
 from tsfile_mcp.runner import build_filter_args
 
 
@@ -100,3 +105,39 @@ def test_arrow_table_lru_cache_budget() -> None:
     cache.put(("k2",), t2)
     assert cache.get(("k1",)) is None
     assert cache.get(("k2",)) is t2
+
+
+def test_file_fingerprint_detects_preserved_mtime_overwrite_and_atomic_swap(
+    tmp_path: Path,
+) -> None:
+    a = tmp_path / "a.tsfile"
+    b = tmp_path / "b.tsfile"
+    a.write_bytes(b"11111111")
+    b.write_bytes(b"22222222")
+    os.utime(a, (1700000000, 1700000000))
+    os.utime(b, (1700000000, 1700000000))
+    assert a.stat().st_size == b.stat().st_size
+
+    fp1 = file_fingerprint(str(a))
+    assert fp1 is not None
+
+    # In-place copy preserving mtime (same size, same mtime, same inode -> ctime changes).
+    shutil.copy2(b, a)
+    fp2 = file_fingerprint(str(a))
+    assert fp2 is not None
+    assert fp2 != fp1
+
+    # Atomic replace preserving mtime (new inode + new ctime).
+    c = tmp_path / "c.tsfile"
+    c.write_bytes(b"33333333")
+    os.utime(c, (1700000000, 1700000000))
+    os.replace(c, a)
+    fp3 = file_fingerprint(str(a))
+    assert fp3 is not None
+    assert fp3 != fp2
+
+
+def test_cli_parser_supports_no_cache_flag() -> None:
+    parser = build_parser()
+    assert parser.parse_args([]).no_cache is False
+    assert parser.parse_args(["--no-cache"]).no_cache is True
