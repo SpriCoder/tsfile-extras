@@ -170,3 +170,36 @@ def test_decimal_values_preserve_exact_precision() -> None:
         }
     ]
     assert rows[0]["a"] != rows[0]["b"]
+
+
+def test_blob_values_serialize_as_lossless_hex() -> None:
+    pytest.importorskip("duckdb")
+    tbl = pa.table({"time": [1]})
+    cols, rows, truncated = execute_readonly_sql(
+        tbl,
+        "SELECT from_hex('FF') AS a, from_hex('FE') AS b, from_hex('00AB') AS c FROM data",
+        max_rows=10,
+    )
+    assert cols == ["a", "b", "c"]
+    assert truncated is False
+    assert rows == [{"a": "0xff", "b": "0xfe", "c": "0x00ab"}]
+    assert rows[0]["a"] != rows[0]["b"]
+
+
+def test_serialize_bounded_json_fallback_strictly_respects_max_bytes() -> None:
+    # Wide 200-column projection whose metadata alone exceeds 1024 bytes.
+    payload = {
+        "columns": [f"temp{i}" for i in range(200)],
+        "rows": [{f"temp{i}": 21.5 for i in range(200)}],
+        "row_count": 1,
+        "truncated": False,
+    }
+    raw = serialize_bounded_json(payload, max_bytes=1024)
+    assert len(raw.encode("utf-8")) <= 1024
+    parsed = json.loads(raw)
+    assert parsed["truncated"] is True
+
+
+def test_security_policy_rejects_tiny_max_bytes() -> None:
+    with pytest.raises(ValueError):
+        SecurityPolicy(max_bytes=64)

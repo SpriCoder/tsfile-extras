@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -27,11 +28,15 @@ try:
     from mcp.server.mcpserver import MCPServer as _McpServerClass
 except ImportError:
     from mcp.server.fastmcp import FastMCP as _McpServerClass  # type: ignore[no-redef]
-from mcp.types import ToolAnnotations
+try:
+    from mcp.types import ToolAnnotations
+except ImportError:
+    ToolAnnotations = None  # type: ignore[assignment,misc]
 
 from .cache import ArrowTableLRUCache, MetadataLRUCache, file_fingerprint
 from .runner import (
     ANALYZE_BY_VALUES,
+    TsFileCliError,
     TsFileCliRunner,
     build_filter_args,
 )
@@ -98,9 +103,10 @@ class TsFileMcpBackend:
 
     def discover(self, path: str) -> str:
         target = self.policy.validate_target(path)
-        extra = ["-f", "ndjson"]
-        if self._is_local_dir(target):
-            extra.append("-r")
+        # Always pass -r so single files, directories, globs, and remote URIs
+        # emit the exact same footer summary columns (file, size_bytes,
+        # format_version, model, objects, min_time, max_time).
+        extra = ["-r", "-f", "ndjson"]
         rows, cache_hit = self._run_cached_ndjson("meta", target, extra)
 
         validated_rows: list[dict[str, Any]] = []
@@ -366,7 +372,15 @@ class TsFileMcpBackend:
             args.extend(self.runner.s3_args_for_target(target))
             args.append(target)
 
-            arrow_table = self.runner.run_arrow_stream(args)
+            arrow_table = self.runner.run_arrow_stream(
+                args, max_stream_bytes=self.config.arrow_cache_bytes
+            )
+            if arrow_table.num_columns == 0:
+                raise TsFileCliError(
+                    "Target returned an empty Arrow stream without schema; "
+                    "check that the requested table/device exists and that "
+                    "tsfile-cli supports schema-only empty Arrow streams."
+                )
             if cache_key is not None:
                 self.arrow_cache.put(cache_key, arrow_table)
 
@@ -389,11 +403,15 @@ class TsFileMcpBackend:
 def create_server(config: ServerConfig) -> _McpServerClass:
     """Create and configure an MCP server bound to TsFileMcpBackend."""
     backend = TsFileMcpBackend(config)
-    annotations = ToolAnnotations(
-        readOnlyHint=True,
-        destructiveHint=False,
-        idempotentHint=True,
-        openWorldHint=config.policy.allow_remote,
+    annotations = (
+        ToolAnnotations(
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=config.policy.allow_remote,
+        )
+        if ToolAnnotations is not None
+        else None
     )
 
     mcp = _McpServerClass(
@@ -408,22 +426,32 @@ def create_server(config: ServerConfig) -> _McpServerClass:
     # Expose backend on the server instance for programmatic inspection and tests.
     mcp.tsfile_backend = backend  # type: ignore[attr-defined]
 
-    @mcp.tool(name="tsfile_discover", annotations=annotations)
+    tool_supports_annotations = (
+        annotations is not None
+        and "annotations" in inspect.signature(mcp.tool).parameters
+    )
+
+    def _register_tool(name: str):
+        if tool_supports_annotations:
+            return mcp.tool(name=name, annotations=annotations)
+        return mcp.tool(name=name)
+
+    @_register_tool("tsfile_discover")
     def tsfile_discover(path: str) -> str:
         """Discover .tsfile files and footer metadata (size, model, objects, time range) without scanning data chunks."""
         return backend.discover(path)
 
-    @mcp.tool(name="tsfile_meta", annotations=annotations)
+    @_register_tool("tsfile_meta")
     def tsfile_meta(path: str) -> str:
         """Return file-level metadata (size_bytes, format_version, model, and time range for directories/globs)."""
         return backend.meta(path)
 
-    @mcp.tool(name="tsfile_ls", annotations=annotations)
+    @_register_tool("tsfile_ls")
     def tsfile_ls(path: str) -> str:
         """List tables (table model) or devices (tree model) in a TsFile, directory, glob, or remote URI."""
         return backend.ls(path)
 
-    @mcp.tool(name="tsfile_schema", annotations=annotations)
+    @_register_tool("tsfile_schema")
     def tsfile_schema(
         path: str,
         table: str | None = None,
@@ -432,7 +460,7 @@ def create_server(config: ServerConfig) -> _McpServerClass:
         """Inspect TIME/TAG/ATTRIBUTE/FIELD schema, data types, encodings, and compression."""
         return backend.schema(path=path, table=table, device=device)
 
-    @mcp.tool(name="tsfile_stats", annotations=annotations)
+    @_register_tool("tsfile_stats")
     def tsfile_stats(
         path: str,
         table: str | None = None,
@@ -444,7 +472,7 @@ def create_server(config: ServerConfig) -> _McpServerClass:
             path=path, table=table, device=device, measurements=measurements
         )
 
-    @mcp.tool(name="tsfile_count", annotations=annotations)
+    @_register_tool("tsfile_count")
     def tsfile_count(
         path: str,
         table: str | None = None,
@@ -456,7 +484,7 @@ def create_server(config: ServerConfig) -> _McpServerClass:
             path=path, table=table, device=device, measurements=measurements
         )
 
-    @mcp.tool(name="tsfile_analyze", annotations=annotations)
+    @_register_tool("tsfile_analyze")
     def tsfile_analyze(
         path: str,
         by: Literal["column", "type", "encoding", "compression"] | None = None,
@@ -464,7 +492,7 @@ def create_server(config: ServerConfig) -> _McpServerClass:
         """Analyze storage footprint, compression ratios, and chunk/page distributions without decoding payloads."""
         return backend.analyze(path=path, by=by)
 
-    @mcp.tool(name="tsfile_preview", annotations=annotations)
+    @_register_tool("tsfile_preview")
     def tsfile_preview(
         path: str,
         table: str | None = None,
@@ -476,7 +504,7 @@ def create_server(config: ServerConfig) -> _McpServerClass:
             path=path, table=table, device=device, limit=limit
         )
 
-    @mcp.tool(name="tsfile_query", annotations=annotations)
+    @_register_tool("tsfile_query")
     def tsfile_query(
         path: str,
         table: str | None = None,
@@ -507,7 +535,7 @@ def create_server(config: ServerConfig) -> _McpServerClass:
             field_match=field_match,
         )
 
-    @mcp.tool(name="tsfile_sql", annotations=annotations)
+    @_register_tool("tsfile_sql")
     def tsfile_sql(
         path: str,
         sql: str,

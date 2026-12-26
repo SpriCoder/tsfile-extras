@@ -23,6 +23,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from typing import Any
 
 import pyarrow as pa
@@ -37,6 +38,12 @@ FIELD_FILTER_OPS = frozenset(
 NULLARY_OPS = frozenset({"is-null", "not-null"})
 MATCH_MODES = frozenset({"all", "any"})
 ANALYZE_BY_VALUES = frozenset({"column", "type", "encoding", "compression"})
+REQUIRED_CLI_CAPABILITIES = (
+    ("preview", "preview"),
+    ("analyze", "analyze"),
+    ("arrow-stream", "arrow-stream"),
+    ("--field-filter", "--field-filter"),
+)
 
 
 class TsFileCliError(RuntimeError):
@@ -143,6 +150,19 @@ class TsFileCliRunner:
         proc = self._exec(["--version"], timeout=10.0)
         return proc.stdout.decode("utf-8", errors="replace").strip()
 
+    def missing_capabilities(self) -> list[str]:
+        """Probe tsfile-cli --help for features required by tsfile-mcp tools."""
+        try:
+            proc = self._exec(["--help"], timeout=10.0)
+        except TsFileCliError:
+            return []
+        help_text = proc.stdout.decode("utf-8", errors="replace")
+        return [
+            label
+            for label, token in REQUIRED_CLI_CAPABILITIES
+            if token not in help_text
+        ]
+
     def s3_args_for_target(self, target: str) -> list[str]:
         if not is_remote_uri(target):
             return []
@@ -202,10 +222,129 @@ class TsFileCliRunner:
         return rows
 
     def run_arrow_stream(
-        self, args: list[str], timeout: float | None = None
+        self,
+        args: list[str],
+        timeout: float | None = None,
+        max_stream_bytes: int | None = None,
     ) -> pa.Table:
-        proc = self._exec(args, timeout=timeout)
-        if not proc.stdout:
+        """Consume an Arrow IPC stream incrementally from tsfile-cli stdout.
+
+        Reading batches incrementally avoids buffering a duplicate copy of the
+        entire raw IPC payload in Python memory and aborts early if the decoded
+        Arrow buffers exceed ``max_stream_bytes``.
+        """
+        cmd = [self.cli_bin, *args]
+        eff_timeout = timeout if timeout is not None else self.timeout_seconds
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                shell=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as exc:
+            raise TsFileCliError(
+                f"Failed to launch tsfile-cli '{self.cli_bin}': {exc}",
+                exit_code=-1,
+            ) from exc
+
+        stderr_chunks: list[bytes] = []
+
+        def _drain_stderr() -> None:
+            assert proc.stderr is not None
+            while True:
+                chunk = proc.stderr.read(65536)
+                if not chunk:
+                    break
+                stderr_chunks.append(chunk)
+
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        stderr_thread.start()
+
+        timed_out = threading.Event()
+
+        def _on_timeout() -> None:
+            timed_out.set()
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        timer = threading.Timer(eff_timeout, _on_timeout)
+        timer.daemon = True
+        timer.start()
+
+        batches: list[pa.RecordBatch] = []
+        schema: pa.Schema | None = None
+        total_bytes = 0
+        limit_exceeded = False
+        stream_error: Exception | None = None
+
+        try:
+            assert proc.stdout is not None
+            if proc.stdout.peek(1):
+                reader = pa_ipc.open_stream(proc.stdout)
+                schema = reader.schema
+                for batch in reader:
+                    total_bytes += int(batch.nbytes)
+                    if (
+                        max_stream_bytes is not None
+                        and total_bytes > max_stream_bytes
+                    ):
+                        limit_exceeded = True
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        break
+                    batches.append(batch)
+        except Exception as exc:
+            stream_error = exc
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        finally:
+            timer.cancel()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            stderr_thread.join(timeout=2.0)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+
+        err_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
+
+        if timed_out.is_set():
+            raise TsFileCliError(
+                f"tsfile-cli timed out after {eff_timeout}s",
+                exit_code=-1,
+                stderr=err_text,
+            )
+        if limit_exceeded:
+            raise TsFileCliError(
+                f"Arrow stream exceeded memory cap ({max_stream_bytes} bytes); "
+                "narrow start/end bounds, column projection, or pushdown filters.",
+                exit_code=-1,
+                stderr=err_text,
+            )
+        if proc.returncode != 0:
+            raise TsFileCliError(
+                err_text or f"tsfile-cli exited with code {proc.returncode}",
+                exit_code=proc.returncode,
+                stderr=err_text,
+            )
+        if stream_error is not None:
+            raise TsFileCliError(
+                f"Failed to decode Arrow IPC stream: {stream_error}",
+                exit_code=-1,
+                stderr=err_text,
+            ) from stream_error
+
+        if schema is None:
             return pa.table({})
-        reader = pa_ipc.open_stream(pa.BufferReader(proc.stdout))
-        return reader.read_all()
+        return pa.Table.from_batches(batches, schema=schema)

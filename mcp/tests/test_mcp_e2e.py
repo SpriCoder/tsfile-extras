@@ -23,7 +23,10 @@ import asyncio
 import json
 import os
 import shutil
+import socket
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -349,6 +352,112 @@ def test_decimal_precision_and_file_replacement_invalidation_e2e(
         )["cache_hit"]
         is False
     )
+
+
+def test_blob_empty_pruned_window_byte_cap_and_single_file_discovery_e2e(
+    sample_lake: tuple[str, Path, Path, Path],
+) -> None:
+    pytest.importorskip("duckdb")
+    cli_bin, lake, f1, _ = sample_lake
+    policy = SecurityPolicy(root_dir=lake, allow_remote=False, max_bytes=1024)
+    backend = create_server(
+        ServerConfig(cli_bin=cli_bin, policy=policy)
+    ).tsfile_backend  # type: ignore[attr-defined]
+
+    # 1. BLOB values in SQL preserve distinct hex representations matching CLI.
+    blob_res = json.loads(
+        backend.sql(
+            path=str(f1),
+            table="sensors",
+            sql="SELECT from_hex('FF') AS a, from_hex('FE') AS b FROM data LIMIT 1",
+        )
+    )
+    assert blob_res["rows"] == [{"a": "0xff", "b": "0xfe"}]
+
+    # 2. Empty time window that prunes all files still runs SQL aggregation
+    # consistently across single file, directory, and glob.
+    agg_sql = "SELECT count(*) AS n, max(temp) AS peak FROM data"
+    for target in (str(f1), ".", "**/*.tsfile"):
+        res = json.loads(
+            backend.sql(path=target, table="sensors", sql=agg_sql, start=999999)
+        )
+        assert res["rows"] == [{"n": 0, "peak": None}], f"failed for {target}: {res}"
+
+    # 3. Wide 200-column projection strictly respects max_bytes=1024 UTF-8 cap.
+    cols = ",".join(f"temp AS temp{i}" for i in range(200))
+    wide_raw = backend.sql(
+        path=str(f1), table="sensors", sql=f"SELECT {cols} FROM data LIMIT 1"
+    )
+    assert len(wide_raw.encode("utf-8")) <= 1024
+    assert json.loads(wide_raw)["truncated"] is True
+
+    # 4. Single-file discovery matches directory discovery schema.
+    single_disc = json.loads(backend.discover(str(f1)))["files"]
+    dir_disc = json.loads(backend.discover("."))["files"]
+    assert len(single_disc) == 1
+    matching_dir_entry = next(
+        row for row in dir_disc if Path(row["file"]).resolve() == f1.resolve()
+    )
+    assert single_disc[0].keys() == matching_dir_entry.keys()
+    assert single_disc[0]["objects"] == "sensors"
+    assert single_disc[0]["min_time"] == matching_dir_entry["min_time"]
+    assert single_disc[0]["max_time"] == matching_dir_entry["max_time"]
+
+
+def test_streamable_http_startup_nondefault_port(
+    sample_lake: tuple[str, Path, Path, Path],
+) -> None:
+    cli_bin, lake, _, _ = sample_lake
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        free_port = sock.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "tsfile_mcp.cli",
+            "--root",
+            str(lake),
+            "--tsfile-cli",
+            cli_bin,
+            "--transport",
+            "streamable-http",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(free_port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        ready = False
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                err_out = (
+                    proc.stderr.read().decode("utf-8", errors="replace")
+                    if proc.stderr
+                    else ""
+                )
+                pytest.fail(
+                    f"streamable-http exited early ({proc.returncode}): {err_out}"
+                )
+            try:
+                with socket.create_connection(("127.0.0.1", free_port), timeout=0.5):
+                    ready = True
+                    break
+            except OSError:
+                time.sleep(0.1)
+        assert ready, f"streamable-http did not listen on 127.0.0.1:{free_port}"
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
     assert (
         json.loads(
             nocache_backend.sql(
@@ -357,3 +466,109 @@ def test_decimal_precision_and_file_replacement_invalidation_e2e(
         )["cache_hit"]
         is False
     )
+
+
+def test_blob_empty_pruned_window_byte_cap_and_single_file_discovery_e2e(
+    sample_lake: tuple[str, Path, Path, Path],
+) -> None:
+    pytest.importorskip("duckdb")
+    cli_bin, lake, f1, _ = sample_lake
+    policy = SecurityPolicy(root_dir=lake, allow_remote=False, max_bytes=1024)
+    backend = create_server(
+        ServerConfig(cli_bin=cli_bin, policy=policy)
+    ).tsfile_backend  # type: ignore[attr-defined]
+
+    # 1. BLOB values in SQL preserve distinct hex representations matching CLI.
+    blob_res = json.loads(
+        backend.sql(
+            path=str(f1),
+            table="sensors",
+            sql="SELECT from_hex('FF') AS a, from_hex('FE') AS b FROM data LIMIT 1",
+        )
+    )
+    assert blob_res["rows"] == [{"a": "0xff", "b": "0xfe"}]
+
+    # 2. Empty time window that prunes all files still runs SQL aggregation
+    # consistently across single file, directory, and glob.
+    agg_sql = "SELECT count(*) AS n, max(temp) AS peak FROM data"
+    for target in (str(f1), ".", "**/*.tsfile"):
+        res = json.loads(
+            backend.sql(path=target, table="sensors", sql=agg_sql, start=999999)
+        )
+        assert res["rows"] == [{"n": 0, "peak": None}], f"failed for {target}: {res}"
+
+    # 3. Wide 200-column projection strictly respects max_bytes=1024 UTF-8 cap.
+    cols = ",".join(f"temp AS temp{i}" for i in range(200))
+    wide_raw = backend.sql(
+        path=str(f1), table="sensors", sql=f"SELECT {cols} FROM data LIMIT 1"
+    )
+    assert len(wide_raw.encode("utf-8")) <= 1024
+    assert json.loads(wide_raw)["truncated"] is True
+
+    # 4. Single-file discovery matches directory discovery schema.
+    single_disc = json.loads(backend.discover(str(f1)))["files"]
+    dir_disc = json.loads(backend.discover("."))["files"]
+    assert len(single_disc) == 1
+    matching_dir_entry = next(
+        row for row in dir_disc if Path(row["file"]).resolve() == f1.resolve()
+    )
+    assert single_disc[0].keys() == matching_dir_entry.keys()
+    assert single_disc[0]["objects"] == "sensors"
+    assert single_disc[0]["min_time"] == matching_dir_entry["min_time"]
+    assert single_disc[0]["max_time"] == matching_dir_entry["max_time"]
+
+
+def test_streamable_http_startup_nondefault_port(
+    sample_lake: tuple[str, Path, Path, Path],
+) -> None:
+    cli_bin, lake, _, _ = sample_lake
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        free_port = sock.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "tsfile_mcp.cli",
+            "--root",
+            str(lake),
+            "--tsfile-cli",
+            cli_bin,
+            "--transport",
+            "streamable-http",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(free_port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        ready = False
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                err_out = (
+                    proc.stderr.read().decode("utf-8", errors="replace")
+                    if proc.stderr
+                    else ""
+                )
+                pytest.fail(
+                    f"streamable-http exited early ({proc.returncode}): {err_out}"
+                )
+            try:
+                with socket.create_connection(("127.0.0.1", free_port), timeout=0.5):
+                    ready = True
+                    break
+            except OSError:
+                time.sleep(0.1)
+        assert ready, f"streamable-http did not listen on 127.0.0.1:{free_port}"
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()

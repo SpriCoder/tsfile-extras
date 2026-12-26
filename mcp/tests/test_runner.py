@@ -141,3 +141,11 @@ def test_cli_parser_supports_no_cache_flag() -> None:
     parser = build_parser()
     assert parser.parse_args([]).no_cache is False
     assert parser.parse_args(["--no-cache"]).no_cache is True
+
+
+def test_cli_rejects_tiny_max_bytes() -> None:
+    from tsfile_mcp.cli import main
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--max-bytes", "64", "--skip-cli-check"])
+    assert excinfo.value.code == 2

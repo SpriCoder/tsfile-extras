@@ -65,12 +65,20 @@ binary—`tsfile-mcp` does not duplicate TsFile storage or codec logic.
 ## Prerequisites
 
 - Python `>= 3.10`
+- `mcp >= 1.9.4` (compatible with both MCP SDK 1.x `FastMCP` and 2.x `MCPServer`)
 - An installed `tsfile-cli` binary (from `tsfile-tools` or a locally installed
   Apache TsFile C++ build) on `PATH`, or pointed to via `--tsfile-cli` /
   `TSFILE_CLI_BIN`.
-  - Features such as multi-file `meta -r`, `--field-filter`, `preview`,
-    `analyze`, and `-f arrow-stream` require a `tsfile-cli` build that includes
-    those commands and formats.
+  - Required CLI capabilities for the full toolset:
+    - `meta -r` (uniform footer-only discovery across files, directories, globs, and URIs)
+    - `preview`, `analyze`, `--field-filter`
+    - `-f arrow-stream` (including schema-only streams when all files are pruned)
+    - Optional remote range reads (`s3://`, `oss://`, `http(s)://`) when built with libcurl/S3 support
+  - These capabilities are implemented in companion PR
+    [`apache/tsfile#1293`](https://github.com/apache/tsfile/pull/1293); once released,
+    the first compatible release version will be recorded here. Startup checks
+    both `tsfile-cli --version` and `tsfile-cli --help` and prints a warning to
+    `stderr` if any capability is absent.
 
 ## Installation
 
@@ -139,13 +147,21 @@ TSFILE_CLI_BIN=/path/to/tsfile-cli uv run --extra dev pytest -v
 ## Limitations
 
 - Read-only access only; writing or repairing TsFiles is intentionally excluded.
-- `tsfile_sql` loads the filtered Arrow projection into an in-memory DuckDB
-  table; narrow `start`/`end`, `measurements`, and pushdown filters before
-  running SQL over large datasets.
-- **Exact numeric serialization (`tsfile_sql`)**: DuckDB `DECIMAL` results are
-  serialized as exact decimal strings (e.g. `"9007199254740993"`) so precision
-  beyond IEEE-754 double precision is preserved; non-finite `DECIMAL` / float
-  values (`NaN`, `Infinity`) serialize as JSON `null`.
+- **Peak memory & incremental Arrow streaming (`tsfile_sql`)**: `tsfile_sql`
+  reads Arrow IPC RecordBatches incrementally from `tsfile-cli` stdout and
+  aborts early if accumulated Arrow buffers exceed `--cache-mb` (default
+  256 MiB) before registering the table in DuckDB. Narrow `start`/`end`,
+  `measurements`, and pushdown filters before running SQL over large datasets.
+- **Exact numeric and binary serialization (`tsfile_sql`)**:
+  - DuckDB `DECIMAL` results are serialized as exact decimal strings (e.g.
+    `"9007199254740993"`) so precision beyond IEEE-754 double precision is
+    preserved; non-finite `DECIMAL` / float values (`NaN`, `Infinity`) serialize
+    as JSON `null`.
+  - Binary / `BLOB` values are serialized as lowercase hexadecimal strings
+    prefixed with `0x` (e.g. `"0xff"`, `"0xfe"`), matching `tsfile-cli`.
+- **Response byte budget (`--max-bytes`)**: `--max-bytes` must be `>= 256`
+  (default `262144`) so truncation envelopes fit strictly within the configured
+  UTF-8 byte limit.
 - **Local cache invalidation**: caches key local files by
   `(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)`, which detects atomic
   replacements and POSIX `cp -p` / `shutil.copy2` overwrites that preserve

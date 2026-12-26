@@ -162,8 +162,8 @@ def _json_safe_value(val: Any) -> Any:
         return format(val, "f")
     if isinstance(val, (datetime.datetime, datetime.date, datetime.time)):
         return val.isoformat()
-    if isinstance(val, bytes):
-        return val.decode("utf-8", errors="replace")
+    if isinstance(val, (bytes, bytearray, memoryview)):
+        return "0x" + bytes(val).hex()
     if isinstance(val, list):
         return [_json_safe_value(x) for x in val]
     if isinstance(val, dict):

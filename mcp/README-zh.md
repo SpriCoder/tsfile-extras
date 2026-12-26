@@ -59,8 +59,18 @@ Footer 裁剪、TAG/FIELD 过滤下推、存储布局分析及 Apache Arrow IPC 
 ## 前置条件
 
 - Python `>= 3.10`
+- `mcp >= 1.9.4`（兼容 MCP SDK 1.x `FastMCP` 与 2.x `MCPServer`）
 - 已安装并在 `PATH` 中可用的 `tsfile-cli` 二进制（或通过 `--tsfile-cli` /
   `TSFILE_CLI_BIN` 指定路径）。
+  - 完整工具集依赖以下 `tsfile-cli` 能力（由配套 PR
+    [`apache/tsfile#1293`](https://github.com/apache/tsfile/pull/1293) 引入，
+    正式发布后将标注首个兼容版本号）：
+    - `meta -r`（单文件、目录、Glob 与远程 URI 一致的 Footer 元数据发现）
+    - `preview`、`analyze`、`--field-filter`
+    - `-f arrow-stream`（含全文件被裁剪时输出 schema-only Arrow IPC 流）
+    - 远程 Range Read（`s3://`、`oss://`、`http(s)://`，需带 libcurl/S3 编译）
+  - 启动时会检查 `tsfile-cli --version` 与 `tsfile-cli --help`，若检测到缺失能力
+    会在 `stderr` 输出提示。
 
 ## 安装与运行
 
@@ -108,11 +118,18 @@ TSFILE_CLI_BIN=/path/to/tsfile-cli uv run --extra dev pytest -v
 ## 限制说明
 
 - 仅提供只读探索与查询能力，不包含写入或修复操作。
-- `tsfile_sql` 会将过滤后的 Arrow 投影载入内存 DuckDB，查询大规模数据集时建议先
-  通过 `start`/`end`、`measurements` 和下推条件缩小范围。
-- **`DECIMAL` 精确序列化（`tsfile_sql`）**：DuckDB 返回的 `DECIMAL` 值以精确十进制
-  字符串形式输出（如 `"9007199254740993"`），避免转换为 IEEE-754 `float` 造成
-  精度丢失；非有限值（`NaN`、`Infinity`）序列化为 JSON `null`。
+- **峰值内存与增量 Arrow 流式读取（`tsfile_sql`）**：`tsfile_sql` 从 `tsfile-cli`
+  stdout 逐批增量解码 Arrow RecordBatch，并在累计 Arrow 缓冲区超过 `--cache-mb`
+  （默认 256 MiB）时提前中止，避免在 Python 内存中双倍缓冲原始流。查询大规模数据集
+  时建议先通过 `start`/`end`、`measurements` 和下推条件缩小范围。
+- **精确数值与二进制序列化（`tsfile_sql`）**：
+  - DuckDB 返回的 `DECIMAL` 值以精确十进制字符串形式输出（如 `"9007199254740993"`），
+    避免转换为 IEEE-754 `float` 造成精度丢失；非有限值（`NaN`、`Infinity`）序列化
+    为 JSON `null`。
+  - 二进制 / `BLOB` 值以 `0x` 前缀的小写十六进制字符串输出（如 `"0xff"`、`"0xfe"`），
+    与 `tsfile-cli` 保持一致。
+- **响应体积上限（`--max-bytes`）**：要求 `--max-bytes >= 256`（默认 `262144`），
+  保证截断回退信封的最终 UTF-8 字节数严格不超过上限。
 - **本地缓存失效策略**：本地文件指纹包含 `(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)`，
   在 POSIX 文件系统上可识别原子替换与保留 `mtime` 的覆盖（如 `cp -p` /
   `shutil.copy2`）。若运行在 `ctime` 不随原地覆写推进的平台或文件系统上，可传入

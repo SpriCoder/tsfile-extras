@@ -20,12 +20,14 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import sys
 from pathlib import Path
+from typing import Any
 
 from . import __version__
 from .runner import TsFileCliError, TsFileCliRunner, resolve_cli_binary
-from .security import SecurityPolicy
+from .security import MIN_MAX_BYTES, SecurityPolicy
 from .server import ServerConfig, create_server
 
 
@@ -158,8 +160,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.max_rows <= 0:
         parser.error("--max-rows must be > 0")
-    if args.max_bytes <= 0:
-        parser.error("--max-bytes must be > 0")
+    if args.max_bytes < MIN_MAX_BYTES:
+        parser.error(f"--max-bytes must be >= {MIN_MAX_BYTES}")
     if args.cache_mb <= 0:
         parser.error("--cache-mb must be > 0")
 
@@ -180,11 +182,19 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if not args.skip_cli_check:
+        runner = TsFileCliRunner(cli_bin=cli_bin, policy=policy)
         try:
-            TsFileCliRunner(cli_bin=cli_bin, policy=policy).check_health()
+            runner.check_health()
         except TsFileCliError as exc:
             print(f"Error: tsfile-cli health check failed: {exc}", file=sys.stderr)
             return 1
+        missing = runner.missing_capabilities()
+        if missing:
+            print(
+                "Warning: tsfile-cli appears to be missing capabilities "
+                f"used by some tools: {', '.join(missing)}",
+                file=sys.stderr,
+            )
 
     config = ServerConfig(
         cli_bin=cli_bin,
@@ -194,20 +204,36 @@ def main(argv: list[str] | None = None) -> int:
         arrow_cache_bytes=args.cache_mb * 1024 * 1024,
     )
     server = create_server(config)
-    if args.transport == "streamable-http":
-        if hasattr(server, "settings"):
-            server.settings.host = args.host
-            server.settings.port = args.port
-            server.run(transport="streamable-http")
+    run_server(
+        server=server,
+        transport=args.transport,
+        host=args.host,
+        port=args.port,
+    )
+    return 0
+
+
+def run_server(
+    server: Any,
+    transport: str,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+) -> None:
+    """Launch the MCP server with v1 (FastMCP) and v2 (MCPServer) compatibility."""
+    if transport == "streamable-http":
+        run_http = getattr(server, "run_streamable_http_async", None)
+        accepts_host = (
+            run_http is not None
+            and "host" in inspect.signature(run_http).parameters
+        )
+        if accepts_host:
+            server.run(transport="streamable-http", host=host, port=port)
         else:
-            server.run(
-                transport="streamable-http",
-                host=args.host,
-                port=args.port,
-            )
+            server.settings.host = host
+            server.settings.port = port
+            server.run(transport="streamable-http")
     else:
         server.run(transport="stdio")
-    return 0
 
 
 if __name__ == "__main__":

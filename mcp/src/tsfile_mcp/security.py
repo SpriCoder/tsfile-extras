@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 REMOTE_SCHEMES = ("s3://", "oss://", "http://", "https://")
+MIN_MAX_BYTES = 256
 
 
 class SecurityError(PermissionError):
@@ -68,6 +69,14 @@ class SecurityPolicy:
     s3_endpoint: str | None = None
     s3_region: str | None = None
     s3_path_style: str | None = None  # "path" | "virtual-hosted" | None
+
+    def __post_init__(self) -> None:
+        if self.max_rows <= 0:
+            raise ValueError("max_rows must be > 0")
+        if self.max_bytes < MIN_MAX_BYTES:
+            raise ValueError(
+                f"max_bytes must be >= {MIN_MAX_BYTES} (got {self.max_bytes})"
+            )
 
     @property
     def canonical_root(self) -> Path | None:
@@ -173,16 +182,38 @@ def serialize_bounded_json(payload: dict[str, Any], max_bytes: int) -> str:
             if best_text is not None:
                 return best_text
 
-    # Fallback: UTF-8 safe preview clipping wrapped in a valid JSON envelope.
-    budget = max(256, max_bytes - 256)
-    clipped = encoded[:budget].decode("utf-8", errors="ignore")
-    fallback = {
+    # Fallback: binary-search the longest preview prefix whose final JSON
+    # envelope (after escaping quotes/backslashes) fits strictly within max_bytes.
+    hint = (
+        f"Output exceeded {max_bytes} bytes and was truncated; "
+        "narrow your time range, column projection, or filters."
+    )
+    base_envelope: dict[str, Any] = {
         "truncated": True,
         "max_bytes": max_bytes,
-        "hint": (
-            f"Output exceeded {max_bytes} bytes and was truncated; "
-            "narrow your time range, column projection, or filters."
-        ),
-        "preview": clipped,
+        "hint": hint,
+        "preview": "",
     }
-    return json.dumps(fallback, ensure_ascii=False)
+    base_json = json.dumps(base_envelope, ensure_ascii=False)
+    if len(base_json.encode("utf-8")) <= max_bytes:
+        lo, hi = 0, len(text)
+        best = base_json
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            trial = dict(base_envelope)
+            trial["preview"] = text[:mid]
+            candidate = json.dumps(trial, ensure_ascii=False)
+            if len(candidate.encode("utf-8")) <= max_bytes:
+                best = candidate
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best
+
+    # If max_bytes is smaller than the full envelope, drop preview/hint cleanly.
+    compact = json.dumps(
+        {"truncated": True, "max_bytes": max_bytes}, ensure_ascii=False
+    )
+    if len(compact.encode("utf-8")) <= max_bytes:
+        return compact
+    return json.dumps({"truncated": True}, ensure_ascii=False)
